@@ -3,6 +3,225 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<!-- LM-KIT:START -->
+<meta name="description" content="Fly your own plane! Take off, turn and climb, chase rainbow hoops over the islands, land on water or runway.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Little Machines">
+<meta property="og:title" content="✈️ Sky Captain — fly anywhere!">
+<meta property="og:url" content="https://ansmou.github.io/sky-captain/">
+<meta property="og:description" content="Fly your own plane! Take off, turn and climb, chase rainbow hoops over the islands, land on water or runway.">
+<meta property="og:image" content="https://ansmou.github.io/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<script>window.LM_CONFIG={"mute": true, "leaveNote": "Your flight will stop. Your stars and unlocked planes are saved.", "saveKeys": ["skyCaptain"]};</script>
+<script>/* LM-KIT v1 - shared kid-friendly basics for the Little Machines games.
+   It NEVER renames, rewrites or deletes a game's saved data. */
+(function(){
+'use strict';
+if(window.LM)return;
+var CFG=window.LM_CONFIG||{};
+var LM=window.LM={version:1,cfg:CFG,hidden:false};
+function safe(f){try{return f();}catch(e){}}
+function el(t,c,h){var e=document.createElement(t);if(c)e.className=c;if(h!=null)e.innerHTML=h;return e;}
+
+/* 1. SAVED-DATA SAFETY NET
+   - keeps one untouched copy of each save the first time this version runs (small saves only)
+   - if the browser's storage is ever full, the safety copies are dropped first so they can
+     never stop a real save from working */
+safe(function(){
+  var S=window.localStorage,SUF='_backup_v1',_set=Storage.prototype.setItem;
+  if(!S)return;
+  Storage.prototype.setItem=function(k,v){
+    try{return _set.call(this,k,v);}
+    catch(e){
+      if(this===S&&String(k).slice(-SUF.length)!==SUF){
+        var freed=false;
+        try{Object.keys(S).forEach(function(x){if(x.slice(-SUF.length)===SUF){S.removeItem(x);freed=true;}});}catch(_){}
+        if(freed)return _set.call(this,k,v);
+      }
+      throw e;
+    }
+  };
+  var exact=CFG.saveKeys||[],pre=CFG.savePrefixes||[],used=0;
+  Object.keys(S).forEach(function(k){
+    if(k.slice(-SUF.length)===SUF)return;
+    var hit=exact.indexOf(k)>-1||pre.some(function(p){return k.indexOf(p)===0;});
+    if(!hit)return;
+    var raw=S.getItem(k);
+    if(raw&&raw.length<=400000&&used+raw.length<=1200000&&S.getItem(k+SUF)===null){
+      safe(function(){_set.call(S,k+SUF,raw);used+=raw.length;});
+    }
+  });
+});
+
+/* 2. AUDIO: every AudioContext goes through one gain node (global mute) and is
+   suspended while the app is hidden (no sound from a background tab) */
+var ctxs=[],muted=false;
+if(CFG.mute)safe(function(){muted=localStorage.getItem('lmMute')==='1';});
+safe(function(){
+  var Base=window.AudioContext||window.webkitAudioContext;
+  if(!Base)return;
+  var W=function(){
+    var c=arguments.length?new Base(arguments[0]):new Base();
+    safe(function(){
+      var real=c.destination,g=c.createGain();
+      g.gain.value=muted?0:1;g.connect(real);
+      Object.defineProperty(c,'destination',{configurable:true,get:function(){return g;}});
+      c.__lmGain=g;
+    });
+    ctxs.push(c);
+    return c;
+  };
+  W.prototype=Base.prototype;
+  window.AudioContext=W;window.webkitAudioContext=W;
+});
+LM._ctxs=ctxs; /* exposed for testing */
+LM.isMuted=function(){return muted;};
+LM.setMuted=function(m){
+  muted=!!m;
+  safe(function(){localStorage.setItem('lmMute',muted?'1':'0');});
+  ctxs.forEach(function(c){safe(function(){c.__lmGain.gain.setTargetAtTime(muted?0:1,c.currentTime,.02);});});
+  if(LM.refreshMute)LM.refreshMute();
+};
+
+/* 3. PAUSE WHEN HIDDEN: sound stops and interval timers hold still while the tab/app is in the
+   background; games can also listen for the 'lm:hidden' / 'lm:visible' events */
+document.addEventListener('visibilitychange',function(){
+  LM.hidden=document.hidden;
+  ctxs.forEach(function(c){safe(function(){if(document.hidden||LM.paused)c.suspend();else c.resume();});});
+  safe(function(){window.dispatchEvent(new Event(document.hidden?'lm:hidden':'lm:visible'));});
+});
+safe(function(){
+  var si=window.setInterval;
+  window.setInterval=function(fn,ms){
+    if(typeof fn!=='function')return si.apply(window,arguments);
+    var rest=Array.prototype.slice.call(arguments,2);
+    return si.call(window,function(){if(document.hidden||LM.paused)return;return fn.apply(this,rest);},ms);
+  };
+});
+/* while the "Back to Little Machines?" box is open, the game behind it freezes (frames and timers hold still, sound pauses) */
+safe(function(){
+  var raf=window.requestAnimationFrame;
+  window.requestAnimationFrame=function(cb){
+    return raf.call(window,function wrap(t){if(LM.paused){raf.call(window,wrap);return;}return cb(t);});
+  };
+});
+LM.paused=false;
+LM.setPaused=function(p){
+  p=!!p;if(p===LM.paused)return;
+  LM.paused=p;
+  ctxs.forEach(function(c){safe(function(){if(p||document.hidden)c.suspend();else c.resume();});});
+  safe(function(){window.dispatchEvent(new Event(p?'lm:modal-open':'lm:modal-close'));});
+};
+
+/* "last played" note for the hub's Continue button: one NEW key, never touches a game's own data */
+safe(function(){
+  var g=location.pathname.split('/').filter(Boolean)[0];
+  if(g&&!/\.html?$/.test(g))localStorage.setItem('lmLast',JSON.stringify({g:g,t:Date.now()}));
+});
+
+/* 4. SMALL HELPERS FOR GAMES */
+LM.read=function(k,d){try{var r=localStorage.getItem(k);return r==null?d:JSON.parse(r);}catch(e){return d;}};
+LM.write=function(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true;}catch(e){return false;}};
+LM.download=function(name,text,mime){
+  safe(function(){
+    var b=new Blob([text],{type:mime||'application/json'}),a=document.createElement('a');
+    a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},1500);
+  });
+};
+
+/* 5. "HOME" BUTTON (always asks first) AND, WHERE A GAME HAS NO SOUND BUTTON, A MUTE BUTTON */
+function askLeave(){
+  if(document.getElementById('lmLeave'))return;
+  var o=el('div','lmOv'),card=el('div','lmCard');
+  o.id='lmLeave';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');
+  card.innerHTML='<h2>🏠 Back to Little Machines?</h2><p></p>';
+  card.querySelector('p').textContent=CFG.leaveNote||'Your saved progress is kept.';
+  var keep=el('button','lmBtn lmKeep','💚 Keep playing'),go=el('button','lmBtn lmGo','🏠 Yes, go home');
+  keep.type='button';go.type='button';
+  function close(){o.remove();LM.setPaused(false);}
+  keep.onclick=close;
+  go.onclick=function(){location.href=CFG.homeUrl||'/';};
+  card.appendChild(keep);card.appendChild(go);o.appendChild(card);
+  o.addEventListener('click',function(e){if(e.target===o)close();});
+  o.addEventListener('keydown',function(e){if(e.key==='Escape')close();});
+  document.body.appendChild(o);LM.setPaused(true);keep.focus();
+}
+
+/* 6. SCREEN-READER NAMES for emoji-only buttons */
+var ICON={'🔊':'Sound','🔇':'Sound','⏸':'Pause','▶':'Play','✕':'Close','✖':'Close','❌':'Close',
+  '↩':'Undo','↪':'Redo','➕':'Zoom in','➖':'Zoom out','🏠':'Home','📷':'Change camera view',
+  '🗑':'Delete','✏':'Rename','✅':'Done','🔄':'Turn','↺':'Start over'};
+function nameOf(b){
+  if(b.hasAttribute('aria-label')||b.getAttribute('aria-labelledby'))return;
+  var t=(b.textContent||'').replace(/\s+/g,' ').trim();
+  if(!t){if(b.title)b.setAttribute('aria-label',b.title);return;}
+  if(/[A-Za-z0-9]/.test(t))return;
+  var k=t.replace(/️/g,''),first=Array.from(k)[0];
+  var n=ICON[k]||ICON[first]||b.title;
+  if(n)b.setAttribute('aria-label',n);
+}
+function labelIn(n){
+  if(n.nodeType!==1)return;
+  if(n.tagName==='BUTTON')nameOf(n);
+  var bs=n.querySelectorAll?n.querySelectorAll('button'):[];
+  for(var i=0;i<bs.length;i++)nameOf(bs[i]);
+}
+
+function ready(f){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();}
+ready(function(){
+  var b=document.body;if(!b)return;
+  if(CFG.home!==false){
+    var h=el('button','','🏠');h.id='lmHome';h.type='button';
+    h.setAttribute('aria-label','Back to Little Machines');h.title='Back to Little Machines';
+    if(CFG.homeStyle)h.style.cssText+=CFG.homeStyle;
+    h.addEventListener('click',askLeave);b.appendChild(h);
+  }
+  if(CFG.mute){
+    var m=el('button','','');m.id='lmMute';m.type='button';
+    if(CFG.muteStyle)m.style.cssText+=CFG.muteStyle;
+    LM.refreshMute=function(){
+      m.textContent=muted?'🔇':'🔊';
+      m.setAttribute('aria-label',muted?'Sound is off. Tap to turn on':'Sound is on. Tap to turn off');
+    };
+    m.addEventListener('click',function(){LM.setMuted(!muted);});
+    LM.refreshMute();b.appendChild(m);
+  }
+  labelIn(b);
+  safe(function(){
+    new MutationObserver(function(ms){ms.forEach(function(mu){for(var i=0;i<mu.addedNodes.length;i++)labelIn(mu.addedNodes[i]);});})
+      .observe(b,{childList:true,subtree:true});
+  });
+});
+})();</script>
+<style id="lm-kit">/* LM-KIT v1 - shared kid-friendly basics */
+html{-webkit-tap-highlight-color:transparent}
+body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+input,textarea,select,[contenteditable="true"]{-webkit-user-select:text;user-select:text}
+button,[role="button"],a{touch-action:manipulation}
+:focus-visible{outline:3px solid #ffb64d;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+#lmHome,#lmMute{position:fixed;z-index:2147483000;width:44px;height:44px;min-width:44px;min-height:44px;padding:0;
+  border-radius:50%;border:3px solid #17395c;background:rgba(255,252,246,.96);color:#17395c;
+  font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  box-shadow:0 3px 0 rgba(23,57,92,.35);touch-action:manipulation;font-family:inherit}
+#lmHome{top:calc(6px + env(safe-area-inset-top,0px));left:calc(6px + env(safe-area-inset-left,0px))}
+#lmMute{top:calc(6px + env(safe-area-inset-top,0px));right:calc(6px + env(safe-area-inset-right,0px))}
+#lmHome:active,#lmMute:active{transform:translateY(2px);box-shadow:none}
+.lmOv{position:fixed;inset:0;z-index:2147483600;background:rgba(23,57,92,.55);display:flex;
+  align-items:center;justify-content:center;padding:16px}
+.lmCard{background:#fffdf8;border:4px solid #17395c;border-radius:22px;max-width:340px;width:100%;padding:18px;
+  text-align:center;color:#17395c;font-family:'Quicksand','Comic Sans MS','Segoe UI',system-ui,sans-serif}
+.lmCard h2{margin:0 0 6px;font-size:1.15rem}
+.lmCard p{margin:6px 0 14px;font-size:.95rem;font-weight:600;line-height:1.35}
+.lmBtn{display:block;width:100%;min-height:48px;margin:8px 0 0;border-radius:999px;border:3px solid #17395c;
+  font-weight:800;font-size:1rem;line-height:1.2;font-family:inherit;color:#17395c;cursor:pointer;touch-action:manipulation}
+.lmKeep{background:#9fd6a8}
+.lmGo{background:#fff}</style>
+<!-- LM-KIT:END -->
 <meta name="theme-color" content="#8fd0f5">
 <title>✈️ Sky Captain — fly anywhere!</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✈️</text></svg>">
@@ -97,6 +316,29 @@
   .planeCard.locked{opacity:.55}
   .stars{font-size:1.6rem;margin:2px 0}
 </style>
+<!-- LM-FIXES:START -->
+<style id="lm-fixes">
+/* Sky Captain: Home + mute buttons in free spots, 44px buttons, readable labels, and a landscape layout */
+#lmHome{top:calc(46px + env(safe-area-inset-top,0px));left:8px}
+#lmMute{top:calc(46px + env(safe-area-inset-top,0px));right:8px}
+#guide{max-width:calc(100% - 124px);font-size:1rem}
+.pill,#hoops{font-size:.9rem}
+#tgtDist{font-size:.82rem}
+.mbtn{min-height:44px;font-size:.9rem}
+/* control labels were white on a light sky (about 1.7:1): dark text with a white halo reads on any background */
+#speedLbl,#joyHint,#thrLbl{font-size:.8rem;color:#0f3550;text-shadow:0 0 4px #fff,0 0 3px #fff,0 0 2px #fff}
+.card button{min-height:48px}
+.card p{font-size:.92rem}
+.mission .ds{font-size:.82rem}
+/* phones held sideways: the speed gauge used to sit off the top of the screen */
+@media (max-height:520px){
+  #speedo{left:176px;bottom:calc(18px + env(safe-area-inset-bottom));height:110px}
+  #speedLbl{left:176px;bottom:calc(132px + env(safe-area-inset-bottom))}
+  #btnCol{bottom:auto;top:calc(46px + env(safe-area-inset-top))}
+  #lmMute{right:116px}
+}
+</style>
+<!-- LM-FIXES:END -->
 </head>
 <body>
 <div id="stage">
@@ -244,8 +486,9 @@ addEventListener('resize',resize);
 
 function canvasTex(w,h,draw){const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'),w,h);return new THREE.CanvasTexture(c);}
 
-const hemi=new THREE.HemisphereLight(0xeaf6ff,0x5a7f5a,.95);scene.add(hemi);
-const sun=new THREE.DirectionalLight(0xfff3d6,.9);sun.position.set(-1200,1800,800);scene.add(sun);
+/* lights: kept well under 1.0 in total so sand, runway and mountains are no longer blown out to white */
+const hemi=new THREE.HemisphereLight(0xeaf6ff,0x5a7f5a,.6);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff3d6,.55);sun.position.set(-1200,1800,800);scene.add(sun);
 const sunSpr=new THREE.Sprite(new THREE.SpriteMaterial({map:canvasTex(128,128,(c)=>{
   const g=c.createRadialGradient(64,64,4,64,64,62);
   g.addColorStop(0,'rgba(255,246,214,1)');g.addColorStop(.4,'rgba(255,238,180,.5)');g.addColorStop(1,'rgba(255,238,180,0)');
@@ -267,12 +510,15 @@ water.rotation.x=-Math.PI/2;water.position.y=-.6;scene.add(water);
 /* main island */
 function island(cx,cz,r,h,col){
   const g=new THREE.Group();
+  /* the grass surface sits at y=0, where the runway, houses, trees and the plane's wheels are.
+     (It used to float 8 units higher with a sand disc inside it, which buried the runway and
+     put the plane inside the island.) The sand ring is just below the grass edge. */
   const sand=new THREE.Mesh(new THREE.CylinderGeometry(r+22,r+30,4,26),
     new THREE.MeshLambertMaterial({color:0xe8dbb5}));
-  sand.position.y=-1;
+  sand.position.y=-2.4;
   const body=new THREE.Mesh(new THREE.CylinderGeometry(r,r+18,Math.max(6,h),26),
     new THREE.MeshLambertMaterial({color:col}));
-  body.position.y=Math.max(6,h)/2-2;
+  body.position.y=-Math.max(6,h)/2;
   g.add(sand,body);g.position.set(cx,0,cz);scene.add(g);return g;
 }
 island(0,0,760,10,0x77a55e);            // home island
@@ -294,7 +540,9 @@ const rwyTex=canvasTex(128,1024,(c,w,h)=>{
   c.fillStyle='#eef0f2';
   for(let i=0;i<6;i++)c.fillRect(16+i*17,20,8,50);
   for(let y=130;y<h-160;y+=58)c.fillRect(w/2-3,y,6,30);
-  c.font='bold 46px sans-serif';c.textAlign='center';c.fillText('9',w/2,120);
+  /* runway number, painted so it reads upright for a pilot taking off toward +z (heading 0 = south = runway 18) */
+  c.font='bold 46px sans-serif';c.textAlign='center';
+  c.save();c.translate(w/2,120);c.rotate(Math.PI);c.fillText('18',0,0);c.restore();
 });
 const runway=new THREE.Mesh(new THREE.PlaneGeometry(RWY.w,RWY.len),
   new THREE.MeshLambertMaterial({map:rwyTex}));
@@ -308,10 +556,12 @@ apron.rotation.x=-Math.PI/2;apron.position.set(RWY.x,0.1,RWY.z);scene.add(apron)
 /* golden home beacon over the runway — visible from anywhere */
 const beacon=new THREE.Mesh(new THREE.CylinderGeometry(6,6,380,12,1,true),
   new THREE.MeshBasicMaterial({color:0xffd166,transparent:true,opacity:.3,side:THREE.DoubleSide,depthWrite:false,fog:false}));
-beacon.position.set(RWY.x,190,RWY.z-RWY.len/2+80);scene.add(beacon);
+/* stands BESIDE the runway (it used to sit 30 m in front of the start, so the plane flew through a giant ghost tube) */
+const BEACON_X=RWY.x-56;
+beacon.position.set(BEACON_X,190,RWY.z-RWY.len/2+80);scene.add(beacon);
 const beaconRing=new THREE.Mesh(new THREE.TorusGeometry(22,3,10,36),
   new THREE.MeshBasicMaterial({color:0xffd166,transparent:true,opacity:.5,fog:false}));
-beaconRing.rotation.x=Math.PI/2;beaconRing.position.set(RWY.x,6,RWY.z-RWY.len/2+80);scene.add(beaconRing);
+beaconRing.rotation.x=Math.PI/2;beaconRing.position.set(BEACON_X,6,RWY.z-RWY.len/2+80);scene.add(beaconRing);
 
 /* little town: houses + hangars */
 const townG=new THREE.Group();
@@ -342,7 +592,7 @@ lhR.position.y=10;
 const lhT=new THREE.Mesh(new THREE.CylinderGeometry(5,5,8,10),
   new THREE.MeshLambertMaterial({color:0xffe9a8,emissive:0xffd166,emissiveIntensity:.6}));
 lhT.position.y=57;
-lh.add(lhB,lhR,lhT);lh.position.set(1900,6,-1500);scene.add(lh);
+lh.add(lhB,lhR,lhT);lh.position.set(1900,0,-1500);scene.add(lh);
 
 /* trees */
 for(let n=0;n<3;n++){
